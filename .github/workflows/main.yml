@@ -10,6 +10,8 @@ jobs:
     runs-on: ubuntu-latest
     env:
       GODOT_VERSION: 4.3-stable
+      REPO_OWNER: godotengine
+      REPO_NAME: godot
 
     steps:
       - name: Récupérer le code du dépôt
@@ -21,20 +23,21 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Configurer Android SDK (préinstallé sur Ubuntu)
+      - name: Configurer Android SDK
         run: |
           yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses > /dev/null
           $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "platform-tools" "build-tools;34.0.0" "platforms;android-34"
 
       - name: Télécharger Godot et les templates Android
         run: |
-          wget -q https://github.com{GODOT_VERSION}/Godot_v${GODOT_VERSION}_linux.x86_64.zip
-          wget -q https://github.com{GODOT_VERSION}/Godot_v${GODOT_VERSION}_export_templates.tpz
-          unzip -q Godot_v${GODOT_VERSION}_linux.x86_64.zip
+          BASE_URL="https://github.com"
+          curl -sL "$BASE_URL/Godot_v${GODOT_VERSION}_linux.x86_64.zip" -o godot.zip
+          curl -sL "$BASE_URL/Godot_v${GODOT_VERSION}_export_templates.tpz" -o templates.tpz
+          unzip -q godot.zip
           sudo mv Godot_v${GODOT_VERSION}_linux.x86_64 /usr/local/bin/godot
           sudo chmod +x /usr/local/bin/godot
           mkdir -p ~/.local/share/godot/export_templates/4.3.stable
-          unzip -q Godot_v${GODOT_VERSION}_export_templates.tpz -d temp_templates
+          unzip -q templates.tpz -d temp_templates
           mv temp_templates/templates/* ~/.local/share/godot/export_templates/4.3.stable/
 
       - name: Générer le keystore de debug et configurer Godot
