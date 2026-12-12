@@ -64,7 +64,6 @@ jobs:
           export/android/debug_keystore_pass = "android"
           EOF
 
-          # Forcer JAVA_HOME pour que Godot le trouve
           echo "JAVA_HOME=$JAVA_HOME" >> $GITHUB_ENV
 
       - name: Compiler l'APK Android
