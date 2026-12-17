@@ -19,6 +19,16 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
+      - name: Vérifier les variables d'environnement Android
+        run: |
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          echo "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT"
+          echo "JAVA_HOME=$JAVA_HOME"
+          if [ -z "$ANDROID_HOME" ]; then
+            echo "ERREUR : ANDROID_HOME non défini"
+            exit 1
+          fi
+
       - name: Configurer Android SDK
         run: |
           yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses > /dev/null
@@ -35,15 +45,22 @@ jobs:
         run: |
           if [ ! -f export_presets.cfg ]; then
             echo "ERREUR : export_presets.cfg introuvable."
-            echo "Tu dois créer un preset Android nommé 'Android' dans l'éditeur Godot et committer ce fichier."
             exit 1
           fi
           grep -q 'name="Android"' export_presets.cfg || {
             echo "ERREUR : aucun preset nommé 'Android' dans export_presets.cfg."
-            echo "Noms trouvés :"
             grep 'name=' export_presets.cfg
             exit 1
           }
+
+      - name: Vérifier la présence des icônes
+        run: |
+          for f in icon.svg icon_foreground.svg icon_background.svg icon_monochrome.svg; do
+            if [ ! -f "$f" ]; then
+              echo "ERREUR : $f introuvable à la racine du projet."
+              exit 1
+            fi
+          done
 
       - name: Générer le keystore de debug et configurer Godot
         run: |
@@ -63,8 +80,6 @@ jobs:
           export/android/debug_keystore_user = "androiddebugkey"
           export/android/debug_keystore_pass = "android"
           EOF
-
-          echo "JAVA_HOME=$JAVA_HOME" >> $GITHUB_ENV
 
       - name: Compiler l'APK Android
         run: |
