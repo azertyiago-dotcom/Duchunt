@@ -1,5 +1,5 @@
 extends Node2D
-class_name HUD
+
 
 # ============================================================
 # HUD - Affiche niveau, score, cartouches, progression, bannières
