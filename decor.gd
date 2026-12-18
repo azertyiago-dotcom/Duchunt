@@ -1,5 +1,5 @@
 extends Node2D
-class_name Decor
+
 
 # ============================================================
 # Decor - Dessine le décor de fond
