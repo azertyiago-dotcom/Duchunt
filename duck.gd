@@ -1,5 +1,5 @@
 extends Node2D
-class_name Duck
+
 
 # ============================================================
 # Duck - Physique et dessin du canard
