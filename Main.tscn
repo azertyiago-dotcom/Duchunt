@@ -1,9 +1,21 @@
-[gd_scene load_steps=2 format=3]
+[gd_scene load_steps=5 format=3]
 
-[ext_resource type="Script" path="res://Main.gd" id="1_script"]
+[ext_resource type="Script" path="res://main.gd" id="1_main"]
+[ext_resource type="Script" path="res://decor.gd" id="2_decor"]
+[ext_resource type="Script" path="res://duck.gd" id="3_duck"]
+[ext_resource type="Script" path="res://hud.gd" id="4_hud"]
 
 [node name="Main" type="Node2D"]
-script = ExtResource("1_script")
+script = ExtResource("1_main")
+
+[node name="Decor" type="Node2D" parent="."]
+script = ExtResource("2_decor")
+
+[node name="Duck" type="Node2D" parent="."]
+script = ExtResource("3_duck")
+
+[node name="HUD" type="Node2D" parent="."]
+script = ExtResource("4_hud")
 
 [node name="UILayer" type="CanvasLayer" parent="."]
 
