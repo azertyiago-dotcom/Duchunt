@@ -3,7 +3,7 @@ extends Node2D
 # ============================================================
 # DuckHuntAndroid - Script principal
 # Godot 4.3 - 2D procédural, 100 niveaux
-# Chantier A : sauvegarde + pause arrière-plan + cooldown tir
+# Chantiers A (sauvegarde/pause/cooldown) + B (sons/feedback)
 # ============================================================
 
 # --- Constantes de gameplay ---
@@ -25,8 +25,11 @@ const SPEED_PER_LEVEL: float = 4.0
 const FALL_SPEED: float = 550.0
 const ESCAPE_SPEED: float = 450.0
 
-# --- Cooldown de tir (anti double-tap) ---
+# --- Cooldown de tir ---
 const TAP_COOLDOWN_SEC: float = 0.12
+
+# --- Feedback de manche ---
+const ROUND_BANNER_DURATION: float = 1.4
 
 # --- Décors ---
 const DECOR_FOREST: int = 0
@@ -64,8 +67,9 @@ const COL_AMMO_EMPTY: Color = Color(0.3, 0.3, 0.3, 0.5)
 const COL_PROGRESS_HIT: Color = Color(0.9, 0.2, 0.2)
 const COL_PROGRESS_MISS: Color = Color(0.2, 0.2, 0.2, 0.6)
 const COL_OVERLAY: Color = Color(0, 0, 0, 0.7)
-const COL_FLASH: Color = Color(1, 1, 1, 1)
 const COL_TAP_MARK: Color = Color(1, 0.2, 0.2)
+const COL_BANNER_OK: Color = Color(0.2, 0.9, 0.3)
+const COL_BANNER_FAIL: Color = Color(1.0, 0.3, 0.3)
 
 # --- État de jeu ---
 var score: int = 0
@@ -92,6 +96,11 @@ var game_over: bool = false
 var game_started: bool = false
 var game_paused: bool = false
 
+# --- Bannière de fin de manche ---
+var banner_text: String = ""
+var banner_alpha: float = 0.0
+var banner_color: Color = COL_BANNER_OK
+
 # --- Décor ---
 var current_decor: int = DECOR_FOREST
 var decor_scroll: float = 0.0
@@ -110,6 +119,12 @@ const SAVE_PATH: String = "user://save.cfg"
 const SAVE_SECTION: String = "progress"
 var _best_score: int = 0
 var _has_save: bool = false
+
+# --- Audio ---
+var _audio_shoot: AudioStreamPlayer
+var _audio_hit: AudioStreamPlayer
+var _audio_round_ok: AudioStreamPlayer
+var _audio_round_fail: AudioStreamPlayer
 
 # --- Références UI ---
 @onready var ui_layer: CanvasLayer = $UILayer
@@ -130,16 +145,20 @@ func _ready() -> void:
 	get_viewport().size_changed.connect(_update_screen_size)
 	_screen_ready = true
 
-	# Connexions des boutons
+	# Audio (silencieux si les fichiers sont absents)
+	_audio_shoot = _make_audio("res://sounds/shoot.ogg")
+	_audio_hit = _make_audio("res://sounds/hit.ogg")
+	_audio_round_ok = _make_audio("res://sounds/round_ok.ogg")
+	_audio_round_fail = _make_audio("res://sounds/round_fail.ogg")
+
+	# Boutons
 	start_button.pressed.connect(_on_start_pressed)
 	pause_button.pressed.connect(_on_pause_pressed)
 	restart_button.pressed.connect(_on_restart_pressed)
 	save_quit_button.pressed.connect(_on_save_quit_pressed)
 
-	# Charger la sauvegarde
 	_load_save()
 
-	# État initial
 	game_started = false
 	game_paused = false
 	start_button.visible = true
@@ -149,17 +168,26 @@ func _ready() -> void:
 	queue_redraw()
 
 
+func _make_audio(path: String) -> AudioStreamPlayer:
+	var p := AudioStreamPlayer.new()
+	add_child(p)
+	if ResourceLoader.exists(path):
+		p.stream = load(path)
+	return p
+
+
+func _play(sfx: AudioStreamPlayer) -> void:
+	if sfx and sfx.stream:
+		sfx.play()
+
+
 func _notification(what: int) -> void:
-	# Pause automatique quand l'app passe en arrière-plan
 	if what == NOTIFICATION_APPLICATION_PAUSED \
 		or what == NOTIFICATION_APPLICATION_FOCUS_OUT:
 		if game_started and not game_over and not game_paused:
 			game_paused = true
 			if pause_button:
 				pause_button.text = "Reprendre"
-	elif what == NOTIFICATION_APPLICATION_RESUMED:
-		# On reste en pause au retour : le joueur décide de reprendre
-		pass
 
 
 func _update_screen_size() -> void:
@@ -169,7 +197,7 @@ func _update_screen_size() -> void:
 
 
 # ============================================================
-# Sauvegarde / chargement
+# Sauvegarde
 # ============================================================
 
 func _load_save() -> void:
@@ -180,7 +208,6 @@ func _load_save() -> void:
 		_best_score = cfg.get_value(SAVE_SECTION, "best_score", 0)
 		round_num = cfg.get_value(SAVE_SECTION, "round_num", 1)
 		score = cfg.get_value(SAVE_SECTION, "score", 0)
-		# Clamp de sécurité
 		round_num = clampi(round_num, 1, MAX_LEVEL)
 		score = maxi(score, 0)
 	else:
@@ -192,17 +219,23 @@ func _load_save() -> void:
 
 func _save_progress() -> void:
 	var cfg := ConfigFile.new()
-	# Recharger pour ne pas écraser best_score
 	cfg.load(SAVE_PATH)
 	_best_score = maxi(_best_score, score)
 	cfg.set_value(SAVE_SECTION, "best_score", _best_score)
 	cfg.set_value(SAVE_SECTION, "round_num", round_num)
 	cfg.set_value(SAVE_SECTION, "score", score)
 	cfg.save(SAVE_PATH)
+	_has_save = true
+
+
+func _delete_save() -> void:
+	var dir := DirAccess.open("user://")
+	if dir and dir.file_exists("save.cfg"):
+		dir.remove("save.cfg")
+	_has_save = false
 
 
 func _on_save_quit_pressed() -> void:
-	# Sauvegarder et revenir à l'écran d'accueil
 	_save_progress()
 	game_started = false
 	game_paused = false
@@ -223,7 +256,6 @@ func _on_save_quit_pressed() -> void:
 
 func _on_start_pressed() -> void:
 	if not game_started:
-		# Reprendre depuis la sauvegarde si elle existe
 		_load_save()
 		game_started = true
 		game_paused = false
@@ -246,9 +278,8 @@ func _on_pause_pressed() -> void:
 
 
 func _on_restart_pressed() -> void:
-	# Réinitialise complètement (efface la sauvegarde)
-	_save_progress()  # sauvegarde l'état courant avant reset ? Non : on reset
-	# On force un reset propre
+	# Rejouer = effacer la progression
+	_delete_save()
 	score = 0
 	round_num = 1
 	game_started = true
@@ -262,7 +293,7 @@ func _on_restart_pressed() -> void:
 
 
 # ============================================================
-# Gestion des manches
+# Manches
 # ============================================================
 
 func start_round() -> void:
@@ -303,6 +334,10 @@ func _end_round() -> void:
 			duck_escaped = false
 			_save_progress()
 		else:
+			banner_text = "MANCHE RÉUSSIE !"
+			banner_color = COL_BANNER_OK
+			banner_alpha = 1.0
+			_play(_audio_round_ok)
 			round_num += 1
 			_save_progress()
 			start_round()
@@ -311,6 +346,10 @@ func _end_round() -> void:
 		duck_alive = false
 		duck_falling = false
 		duck_escaped = false
+		banner_text = "MANCHE RATÉE"
+		banner_color = COL_BANNER_FAIL
+		banner_alpha = 1.0
+		_play(_audio_round_fail)
 		_save_progress()
 
 
@@ -324,6 +363,9 @@ func _process(delta: float) -> void:
 
 	if game_started and not game_over:
 		decor_scroll += delta * decor_scroll_speed * (0.3 if game_paused else 1.0)
+
+	if banner_alpha > 0.0:
+		banner_alpha = maxf(0.0, banner_alpha - delta / ROUND_BANNER_DURATION)
 
 	if game_paused:
 		queue_redraw()
@@ -372,19 +414,17 @@ func _process(delta: float) -> void:
 
 
 # ============================================================
-# Entrées (tactile + souris)
+# Entrées
 # ============================================================
 
 func _input(event: InputEvent) -> void:
 	if not _screen_ready or not game_started or game_paused or game_over:
 		return
 
-	# Anti double-événement (même frame)
 	var frame := Engine.get_process_frames()
 	if frame == _last_input_frame:
 		return
 
-	# Anti double-tap (cooldown temporel)
 	var now := Time.get_ticks_msec() / 1000.0
 	if now - _last_tap_time < TAP_COOLDOWN_SEC:
 		return
@@ -407,12 +447,14 @@ func _input(event: InputEvent) -> void:
 		ammo -= 1
 		flash_alpha = 0.65
 		tap_mark_alpha = 1.0
+		_play(_audio_shoot)
 
 		if last_tap_pos.distance_to(duck_pos) <= DUCK_RADIUS * HIT_RADIUS_FACTOR:
 			duck_alive = false
 			duck_falling = true
 			ducks_hit_in_round += 1
 			score += 100 * round_num
+			_play(_audio_hit)
 		elif ammo == 0:
 			duck_escaped = true
 
@@ -432,11 +474,9 @@ func _draw() -> void:
 	_draw_duck()
 	_draw_hud(screen, font)
 
-	# Flash de tir
 	if flash_alpha > 0.0:
 		draw_rect(Rect2(Vector2.ZERO, screen), Color(1, 1, 1, flash_alpha))
 
-	# Réticule de tir (persiste 0.3s)
 	if tap_mark_alpha > 0.0:
 		var c := Color(COL_TAP_MARK.r, COL_TAP_MARK.g, COL_TAP_MARK.b, tap_mark_alpha)
 		draw_arc(last_tap_pos, 26.0, 0.0, TAU, 24, c, 3.0)
@@ -444,6 +484,11 @@ func _draw() -> void:
 		draw_line(last_tap_pos + Vector2(8, 0), last_tap_pos + Vector2(18, 0), c, 3.0)
 		draw_line(last_tap_pos + Vector2(0, -18), last_tap_pos + Vector2(0, -8), c, 3.0)
 		draw_line(last_tap_pos + Vector2(0, 8), last_tap_pos + Vector2(0, 18), c, 3.0)
+
+	# Bannière de fin de manche
+	if banner_alpha > 0.0:
+		var bc := Color(banner_color.r, banner_color.g, banner_color.b, banner_alpha)
+		draw_string(font, Vector2(screen.x / 2.0 - 220, 140), banner_text, HORIZONTAL_ALIGNMENT_CENTER, 440, 44, bc)
 
 	# Game Over / Victoire
 	if game_over:
