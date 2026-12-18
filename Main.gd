@@ -1,9 +1,7 @@
 extends Node2D
 
 # ============================================================
-# DuckHuntAndroid - Chef d'orchestre
-# Godot 4.3 - 2D procédural, 100 niveaux
-# Utilise Decor, Duck, HUD (fichiers séparés)
+# DuckHuntAndroid - Chef d'orchestre (avec overlay de debug)
 # ============================================================
 
 const MAX_LEVEL: int = 100
@@ -45,6 +43,11 @@ var _audio_hit: AudioStreamPlayer
 var _audio_round_ok: AudioStreamPlayer
 var _audio_round_fail: AudioStreamPlayer
 
+# --- Debug overlay ---
+var _debug_lines: Array = []
+const DEBUG_MAX_LINES: int = 8
+const DEBUG_DURATION: float = 4.0
+
 @onready var decor: Decor = $Decor
 @onready var duck: Duck = $Duck
 @onready var hud: HUD = $HUD
@@ -55,7 +58,7 @@ var _audio_round_fail: AudioStreamPlayer
 
 
 func _ready() -> void:
-	print("[Main] _ready")
+	_log("_ready")
 	randomize()
 	await get_tree().process_frame
 	_update_screen_size()
@@ -71,27 +74,41 @@ func _ready() -> void:
 	duck.duck_fell.connect(_on_duck_fell)
 	duck.duck_hit.connect(_on_duck_hit)
 
-	# Vérification que les boutons existent
-	print("[Main] start_button=", start_button)
-	print("[Main] pause_button=", pause_button)
-	print("[Main] restart_button=", restart_button)
-	print("[Main] save_quit_button=", save_quit_button)
+	_log("start_button=" + str(start_button != null))
+	_log("pause_button=" + str(pause_button != null))
+	_log("restart_button=" + str(restart_button != null))
+	_log("save_quit_button=" + str(save_quit_button != null))
 
-	start_button.pressed.connect(_on_start_pressed)
-	pause_button.pressed.connect(_on_pause_pressed)
-	restart_button.pressed.connect(_on_restart_pressed)
-	save_quit_button.pressed.connect(_on_save_quit_pressed)
+	if start_button:
+		start_button.pressed.connect(_on_start_pressed)
+	if pause_button:
+		pause_button.pressed.connect(_on_pause_pressed)
+	if restart_button:
+		restart_button.pressed.connect(_on_restart_pressed)
+	if save_quit_button:
+		save_quit_button.pressed.connect(_on_save_quit_pressed)
 
 	_load_save()
 
 	game_started = false
 	game_paused = false
-	start_button.visible = true
-	pause_button.visible = false
-	restart_button.visible = true
-	save_quit_button.visible = true
+	if start_button:
+		start_button.visible = true
+	if pause_button:
+		pause_button.visible = false
+	if restart_button:
+		restart_button.visible = true
+	if save_quit_button:
+		save_quit_button.visible = true
 	decor.paused = true
 	queue_redraw()
+
+
+func _log(msg: String) -> void:
+	print("[Main] ", msg)
+	_debug_lines.append({"text": msg, "time": DEBUG_DURATION})
+	while _debug_lines.size() > DEBUG_MAX_LINES:
+		_debug_lines.pop_front()
 
 
 func _make_audio(path: String) -> AudioStreamPlayer:
@@ -163,16 +180,19 @@ func _delete_save() -> void:
 
 
 func _on_save_quit_pressed() -> void:
-	print("[Main] _on_save_quit_pressed")
+	_log("save_quit pressed")
 	_save_progress()
 	game_started = false
 	game_paused = false
 	game_over = false
 	decor.paused = true
-	start_button.visible = true
-	pause_button.visible = false
-	pause_button.text = "Pause"
-	save_quit_button.visible = true
+	if start_button:
+		start_button.visible = true
+	if pause_button:
+		pause_button.visible = false
+		pause_button.text = "Pause"
+	if save_quit_button:
+		save_quit_button.visible = true
 	queue_redraw()
 
 
@@ -181,35 +201,40 @@ func _on_save_quit_pressed() -> void:
 # ============================================================
 
 func _on_start_pressed() -> void:
-	print("[Main] _on_start_pressed game_started=", game_started)
+	_log("start pressed, game_started=" + str(game_started))
 	if not game_started:
 		_load_save()
 		game_started = true
 		game_paused = false
 		game_over = false
 		decor.paused = false
-		start_button.visible = false
-		pause_button.visible = true
-		pause_button.text = "Pause"
-		save_quit_button.visible = true
+		if start_button:
+			start_button.visible = false
+		if pause_button:
+			pause_button.visible = true
+			pause_button.text = "Pause"
+		if save_quit_button:
+			save_quit_button.visible = true
 		start_round()
 	else:
 		game_paused = false
 		decor.paused = false
-		pause_button.text = "Pause"
+		if pause_button:
+			pause_button.text = "Pause"
 
 
 func _on_pause_pressed() -> void:
-	print("[Main] _on_pause_pressed")
+	_log("pause pressed")
 	if not game_started:
 		return
 	game_paused = not game_paused
 	decor.paused = game_paused
-	pause_button.text = "Reprendre" if game_paused else "Pause"
+	if pause_button:
+		pause_button.text = "Reprendre" if game_paused else "Pause"
 
 
 func _on_restart_pressed() -> void:
-	print("[Main] _on_restart_pressed")
+	_log("restart pressed")
 	_delete_save()
 	score = 0
 	round_num = 1
@@ -217,10 +242,13 @@ func _on_restart_pressed() -> void:
 	game_paused = false
 	game_over = false
 	decor.paused = false
-	start_button.visible = false
-	pause_button.visible = true
-	pause_button.text = "Pause"
-	save_quit_button.visible = true
+	if start_button:
+		start_button.visible = false
+	if pause_button:
+		pause_button.visible = true
+		pause_button.text = "Pause"
+	if save_quit_button:
+		save_quit_button.visible = true
 	start_round()
 
 
@@ -288,6 +316,12 @@ func _on_duck_hit() -> void:
 func _process(delta: float) -> void:
 	if not _screen_ready:
 		return
+
+	# Décompte des lignes de debug
+	for line in _debug_lines:
+		line["time"] -= delta
+	while _debug_lines.size() > 0 and _debug_lines[0]["time"] <= 0.0:
+		_debug_lines.pop_front()
 
 	if hud.banner_alpha > 0.0:
 		hud.set_banner_alpha(hud.banner_alpha - delta / ROUND_BANNER_DURATION)
@@ -388,3 +422,12 @@ func _draw() -> void:
 		if _has_save:
 			draw_string(font, Vector2(screen.x / 2.0 - 260, screen.y / 2.0 - 20), "Sauvegarde : niveau " + str(round_num) + " - score " + str(score), HORIZONTAL_ALIGNMENT_CENTER, 520, 24, Color(1.0, 0.9, 0.4))
 			draw_string(font, Vector2(screen.x / 2.0 - 260, screen.y / 2.0 + 20), "Meilleur score : " + str(_best_score), HORIZONTAL_ALIGNMENT_CENTER, 520, 24, Color(0.9, 0.9, 0.9))
+
+	# --- Overlay de debug ---
+	if _debug_lines.size() > 0:
+		var y := 20.0
+		for line in _debug_lines:
+			var alpha: float = clampf(line["time"], 0.0, 1.0)
+			draw_rect(Rect2(10, y - 4, 500, 26), Color(0, 0, 0, 0.5 * alpha))
+			draw_string(font, Vector2(15, y + 18), line["text"], HORIZONTAL_ALIGNMENT_LEFT, -1, 18, Color(1, 1, 0.3, alpha))
+			y += 28.0
