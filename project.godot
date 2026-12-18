@@ -1,6 +1,4 @@
 ; Engine configuration file.
-; DuckHuntAndroid - Godot 4.3
-; Configuration prête pour l'export Android (GitHub Actions headless)
 config_version=5
 
 [application]
