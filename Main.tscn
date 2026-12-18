@@ -30,3 +30,11 @@ offset_right = 160.0
 offset_bottom = 190.0
 text = "Rejouer"
 theme_override_font_sizes/font_size = 22
+
+[node name="SaveQuitButton" type="Button" parent="UILayer"]
+offset_left = 24.0
+offset_top = 200.0
+offset_right = 160.0
+offset_bottom = 250.0
+text = "Sauver + Quitter"
+theme_override_font_sizes/font_size = 16
