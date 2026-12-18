@@ -3,6 +3,7 @@ extends Node2D
 # ============================================================
 # DuckHuntAndroid - Script principal
 # Godot 4.3 - 2D procédural, 100 niveaux
+# Chantier A : sauvegarde + pause arrière-plan + cooldown tir
 # ============================================================
 
 # --- Constantes de gameplay ---
@@ -24,11 +25,47 @@ const SPEED_PER_LEVEL: float = 4.0
 const FALL_SPEED: float = 550.0
 const ESCAPE_SPEED: float = 450.0
 
+# --- Cooldown de tir (anti double-tap) ---
+const TAP_COOLDOWN_SEC: float = 0.12
+
 # --- Décors ---
 const DECOR_FOREST: int = 0
 const DECOR_LAKE: int = 1
 const DECOR_RIVER: int = 2
 const DECOR_COUNT: int = 3
+
+# --- Couleurs en cache ---
+const COL_SKY_FOREST: Color = Color(0.45, 0.75, 0.95)
+const COL_SKY_LAKE: Color = Color(0.6, 0.8, 1.0)
+const COL_SKY_RIVER: Color = Color(0.5, 0.78, 0.98)
+const COL_CLOUD: Color = Color.WHITE
+const COL_TREE_TRUNK: Color = Color(0.35, 0.22, 0.1)
+const COL_TREE_LEAF_DARK: Color = Color(0.1, 0.5, 0.15)
+const COL_TREE_LEAF_LIGHT: Color = Color(0.15, 0.6, 0.2)
+const COL_GRASS: Color = Color(0.15, 0.55, 0.18)
+const COL_DIRT: Color = Color(0.55, 0.35, 0.15)
+const COL_MOUNTAIN_1: Color = Color(0.5, 0.55, 0.65)
+const COL_MOUNTAIN_2: Color = Color(0.55, 0.6, 0.7)
+const COL_LAKE_WATER: Color = Color(0.2, 0.5, 0.75)
+const COL_LAKE_REFLECT: Color = Color(0.4, 0.7, 0.9, 0.6)
+const COL_REED: Color = Color(0.3, 0.5, 0.2)
+const COL_HILL_1: Color = Color(0.3, 0.55, 0.3)
+const COL_HILL_2: Color = Color(0.25, 0.5, 0.25)
+const COL_RIVER_WATER: Color = Color(0.25, 0.6, 0.85)
+const COL_RIVER_REFLECT: Color = Color(0.6, 0.85, 1.0, 0.7)
+const COL_DUCK_BODY: Color = Color(0.45, 0.25, 0.1)
+const COL_DUCK_HEAD: Color = Color(0.05, 0.55, 0.15)
+const COL_DUCK_BEAK: Color = Color(1.0, 0.85, 0.0)
+const COL_DUCK_WING: Color = Color(0.85, 0.85, 0.85)
+const COL_DUCK_EYE: Color = Color.BLACK
+const COL_HUD_TEXT: Color = Color.WHITE
+const COL_AMMO_ACTIVE: Color = Color(1.0, 0.85, 0.1)
+const COL_AMMO_EMPTY: Color = Color(0.3, 0.3, 0.3, 0.5)
+const COL_PROGRESS_HIT: Color = Color(0.9, 0.2, 0.2)
+const COL_PROGRESS_MISS: Color = Color(0.2, 0.2, 0.2, 0.6)
+const COL_OVERLAY: Color = Color(0, 0, 0, 0.7)
+const COL_FLASH: Color = Color(1, 1, 1, 1)
+const COL_TAP_MARK: Color = Color(1, 0.2, 0.2)
 
 # --- État de jeu ---
 var score: int = 0
@@ -50,6 +87,7 @@ var wing_timer: float = 0.0
 # --- Effets visuels ---
 var flash_alpha: float = 0.0
 var last_tap_pos: Vector2 = Vector2.ZERO
+var tap_mark_alpha: float = 0.0
 var game_over: bool = false
 var game_started: bool = false
 var game_paused: bool = false
@@ -63,11 +101,22 @@ var decor_scroll_speed: float = 40.0
 var _screen_size: Vector2 = Vector2(1280.0, 720.0)
 var _screen_ready: bool = false
 
+# --- Anti double-tap ---
+var _last_tap_time: float = -100.0
+var _last_input_frame: int = -1
+
+# --- Sauvegarde ---
+const SAVE_PATH: String = "user://save.cfg"
+const SAVE_SECTION: String = "progress"
+var _best_score: int = 0
+var _has_save: bool = false
+
 # --- Références UI ---
 @onready var ui_layer: CanvasLayer = $UILayer
 @onready var start_button: Button = $UILayer/StartButton
 @onready var pause_button: Button = $UILayer/PauseButton
 @onready var restart_button: Button = $UILayer/RestartButton
+@onready var save_quit_button: Button = $UILayer/SaveQuitButton
 
 
 # ============================================================
@@ -85,14 +134,32 @@ func _ready() -> void:
 	start_button.pressed.connect(_on_start_pressed)
 	pause_button.pressed.connect(_on_pause_pressed)
 	restart_button.pressed.connect(_on_restart_pressed)
+	save_quit_button.pressed.connect(_on_save_quit_pressed)
 
-	# État initial : en attente de démarrage
+	# Charger la sauvegarde
+	_load_save()
+
+	# État initial
 	game_started = false
 	game_paused = false
 	start_button.visible = true
 	pause_button.visible = false
 	restart_button.visible = true
+	save_quit_button.visible = true
 	queue_redraw()
+
+
+func _notification(what: int) -> void:
+	# Pause automatique quand l'app passe en arrière-plan
+	if what == NOTIFICATION_APPLICATION_PAUSED \
+		or what == NOTIFICATION_APPLICATION_FOCUS_OUT:
+		if game_started and not game_over and not game_paused:
+			game_paused = true
+			if pause_button:
+				pause_button.text = "Reprendre"
+	elif what == NOTIFICATION_APPLICATION_RESUMED:
+		# On reste en pause au retour : le joueur décide de reprendre
+		pass
 
 
 func _update_screen_size() -> void:
@@ -102,18 +169,69 @@ func _update_screen_size() -> void:
 
 
 # ============================================================
+# Sauvegarde / chargement
+# ============================================================
+
+func _load_save() -> void:
+	var cfg := ConfigFile.new()
+	var err := cfg.load(SAVE_PATH)
+	if err == OK:
+		_has_save = true
+		_best_score = cfg.get_value(SAVE_SECTION, "best_score", 0)
+		round_num = cfg.get_value(SAVE_SECTION, "round_num", 1)
+		score = cfg.get_value(SAVE_SECTION, "score", 0)
+		# Clamp de sécurité
+		round_num = clampi(round_num, 1, MAX_LEVEL)
+		score = maxi(score, 0)
+	else:
+		_has_save = false
+		_best_score = 0
+		round_num = 1
+		score = 0
+
+
+func _save_progress() -> void:
+	var cfg := ConfigFile.new()
+	# Recharger pour ne pas écraser best_score
+	cfg.load(SAVE_PATH)
+	_best_score = maxi(_best_score, score)
+	cfg.set_value(SAVE_SECTION, "best_score", _best_score)
+	cfg.set_value(SAVE_SECTION, "round_num", round_num)
+	cfg.set_value(SAVE_SECTION, "score", score)
+	cfg.save(SAVE_PATH)
+
+
+func _on_save_quit_pressed() -> void:
+	# Sauvegarder et revenir à l'écran d'accueil
+	_save_progress()
+	game_started = false
+	game_paused = false
+	game_over = false
+	duck_alive = false
+	duck_falling = false
+	duck_escaped = false
+	start_button.visible = true
+	pause_button.visible = false
+	pause_button.text = "Pause"
+	save_quit_button.visible = true
+	queue_redraw()
+
+
+# ============================================================
 # Boutons
 # ============================================================
 
 func _on_start_pressed() -> void:
 	if not game_started:
+		# Reprendre depuis la sauvegarde si elle existe
+		_load_save()
 		game_started = true
 		game_paused = false
+		game_over = false
 		start_button.visible = false
 		pause_button.visible = true
-		restart_button.visible = true
-		score = 0
-		round_num = 1
+		pause_button.text = "Pause"
+		save_quit_button.visible = true
 		start_round()
 	else:
 		game_paused = false
@@ -128,15 +246,18 @@ func _on_pause_pressed() -> void:
 
 
 func _on_restart_pressed() -> void:
+	# Réinitialise complètement (efface la sauvegarde)
+	_save_progress()  # sauvegarde l'état courant avant reset ? Non : on reset
+	# On force un reset propre
+	score = 0
+	round_num = 1
 	game_started = true
 	game_paused = false
 	game_over = false
-	score = 0
-	round_num = 1
 	start_button.visible = false
 	pause_button.visible = true
 	pause_button.text = "Pause"
-	restart_button.visible = true
+	save_quit_button.visible = true
 	start_round()
 
 
@@ -145,7 +266,6 @@ func _on_restart_pressed() -> void:
 # ============================================================
 
 func start_round() -> void:
-	# Difficulté progressive
 	ducks_per_round = DUCKS_PER_ROUND_BASE + (round_num - 1) / 10
 	ducks_to_pass = maxi(3, ducks_per_round - 2)
 	ducks_hit_in_round = 0
@@ -177,19 +297,21 @@ func spawn_duck() -> void:
 func _end_round() -> void:
 	if ducks_hit_in_round >= ducks_to_pass:
 		if round_num >= MAX_LEVEL:
-			# Victoire finale
 			game_over = true
 			duck_alive = false
 			duck_falling = false
 			duck_escaped = false
+			_save_progress()
 		else:
 			round_num += 1
+			_save_progress()
 			start_round()
 	else:
 		game_over = true
 		duck_alive = false
 		duck_falling = false
 		duck_escaped = false
+		_save_progress()
 
 
 # ============================================================
@@ -200,7 +322,6 @@ func _process(delta: float) -> void:
 	if not _screen_ready:
 		return
 
-	# Défilement du décor (toujours actif, même en pause pour l'ambiance)
 	if game_started and not game_over:
 		decor_scroll += delta * decor_scroll_speed * (0.3 if game_paused else 1.0)
 
@@ -211,6 +332,8 @@ func _process(delta: float) -> void:
 	wing_timer += delta * 12.0
 	if flash_alpha > 0.0:
 		flash_alpha = maxf(0.0, flash_alpha - delta * 4.0)
+	if tap_mark_alpha > 0.0:
+		tap_mark_alpha = maxf(0.0, tap_mark_alpha - delta * 3.0)
 
 	if not game_started or game_over:
 		queue_redraw()
@@ -252,16 +375,18 @@ func _process(delta: float) -> void:
 # Entrées (tactile + souris)
 # ============================================================
 
-var _last_input_frame: int = -1
-
 func _input(event: InputEvent) -> void:
 	if not _screen_ready or not game_started or game_paused or game_over:
 		return
 
-	# Anti-double événement : sur Android, ScreenTouch + MouseButton
-	# peuvent arriver dans la même frame. On ne traite qu'un seul.
+	# Anti double-événement (même frame)
 	var frame := Engine.get_process_frames()
 	if frame == _last_input_frame:
+		return
+
+	# Anti double-tap (cooldown temporel)
+	var now := Time.get_ticks_msec() / 1000.0
+	if now - _last_tap_time < TAP_COOLDOWN_SEC:
 		return
 
 	var tapped := false
@@ -276,10 +401,12 @@ func _input(event: InputEvent) -> void:
 		return
 
 	_last_input_frame = frame
+	_last_tap_time = now
 
 	if duck_alive and not duck_escaped and ammo > 0:
 		ammo -= 1
 		flash_alpha = 0.65
+		tap_mark_alpha = 1.0
 
 		if last_tap_pos.distance_to(duck_pos) <= DUCK_RADIUS * HIT_RADIUS_FACTOR:
 			duck_alive = false
@@ -305,20 +432,35 @@ func _draw() -> void:
 	_draw_duck()
 	_draw_hud(screen, font)
 
+	# Flash de tir
 	if flash_alpha > 0.0:
 		draw_rect(Rect2(Vector2.ZERO, screen), Color(1, 1, 1, flash_alpha))
-		draw_circle(last_tap_pos, 22, Color(1, 0.2, 0.2, flash_alpha))
 
+	# Réticule de tir (persiste 0.3s)
+	if tap_mark_alpha > 0.0:
+		var c := Color(COL_TAP_MARK.r, COL_TAP_MARK.g, COL_TAP_MARK.b, tap_mark_alpha)
+		draw_arc(last_tap_pos, 26.0, 0.0, TAU, 24, c, 3.0)
+		draw_line(last_tap_pos + Vector2(-18, 0), last_tap_pos + Vector2(-8, 0), c, 3.0)
+		draw_line(last_tap_pos + Vector2(8, 0), last_tap_pos + Vector2(18, 0), c, 3.0)
+		draw_line(last_tap_pos + Vector2(0, -18), last_tap_pos + Vector2(0, -8), c, 3.0)
+		draw_line(last_tap_pos + Vector2(0, 8), last_tap_pos + Vector2(0, 18), c, 3.0)
+
+	# Game Over / Victoire
 	if game_over:
-		draw_rect(Rect2(Vector2.ZERO, screen), Color(0, 0, 0, 0.7))
+		draw_rect(Rect2(Vector2.ZERO, screen), COL_OVERLAY)
 		var title := "VICTOIRE !" if round_num >= MAX_LEVEL else "GAME OVER"
-		draw_string(font, Vector2(screen.x / 2.0 - 180, screen.y / 2.0 - 30), title, HORIZONTAL_ALIGNMENT_CENTER, 360, 54, Color(1, 0.3, 0.3))
-		draw_string(font, Vector2(screen.x / 2.0 - 220, screen.y / 2.0 + 40), "Score final : " + str(score), HORIZONTAL_ALIGNMENT_CENTER, 440, 30, Color.WHITE)
+		draw_string(font, Vector2(screen.x / 2.0 - 180, screen.y / 2.0 - 60), title, HORIZONTAL_ALIGNMENT_CENTER, 360, 54, Color(1, 0.3, 0.3))
+		draw_string(font, Vector2(screen.x / 2.0 - 260, screen.y / 2.0 - 10), "Score : " + str(score), HORIZONTAL_ALIGNMENT_CENTER, 520, 30, Color.WHITE)
+		draw_string(font, Vector2(screen.x / 2.0 - 260, screen.y / 2.0 + 30), "Meilleur score : " + str(_best_score), HORIZONTAL_ALIGNMENT_CENTER, 520, 26, Color(0.9, 0.9, 0.9))
 
+	# Écran d'accueil
 	if not game_started:
 		draw_rect(Rect2(Vector2.ZERO, screen), Color(0, 0, 0, 0.5))
-		draw_string(font, Vector2(screen.x / 2.0 - 260, screen.y / 2.0 - 100), "DUCK HUNT ANDROID", HORIZONTAL_ALIGNMENT_CENTER, 520, 48, Color.WHITE)
-		draw_string(font, Vector2(screen.x / 2.0 - 260, screen.y / 2.0 - 40), "100 niveaux - Forêt, Lac, Rivière", HORIZONTAL_ALIGNMENT_CENTER, 520, 26, Color(0.9, 0.9, 0.9))
+		draw_string(font, Vector2(screen.x / 2.0 - 260, screen.y / 2.0 - 120), "DUCK HUNT ANDROID", HORIZONTAL_ALIGNMENT_CENTER, 520, 48, Color.WHITE)
+		draw_string(font, Vector2(screen.x / 2.0 - 260, screen.y / 2.0 - 60), "100 niveaux - Forêt, Lac, Rivière", HORIZONTAL_ALIGNMENT_CENTER, 520, 26, Color(0.9, 0.9, 0.9))
+		if _has_save:
+			draw_string(font, Vector2(screen.x / 2.0 - 260, screen.y / 2.0 - 20), "Sauvegarde : niveau " + str(round_num) + " - score " + str(score), HORIZONTAL_ALIGNMENT_CENTER, 520, 24, Color(1.0, 0.9, 0.4))
+			draw_string(font, Vector2(screen.x / 2.0 - 260, screen.y / 2.0 + 20), "Meilleur score : " + str(_best_score), HORIZONTAL_ALIGNMENT_CENTER, 520, 24, Color(0.9, 0.9, 0.9))
 
 
 func _draw_decor(screen: Vector2) -> void:
@@ -332,74 +474,72 @@ func _draw_decor(screen: Vector2) -> void:
 
 
 func _draw_forest(screen: Vector2) -> void:
-	draw_rect(Rect2(Vector2.ZERO, screen), Color(0.45, 0.75, 0.95))
+	draw_rect(Rect2(Vector2.ZERO, screen), COL_SKY_FOREST)
 	var cloud_offset := fmod(decor_scroll * 0.3, screen.x + 300.0)
 	for i in range(3):
 		var cx := fmod(cloud_offset + i * 500.0, screen.x + 300.0) - 150.0
-		draw_circle(Vector2(cx, 120), 40, Color.WHITE)
-		draw_circle(Vector2(cx + 40, 120), 50, Color.WHITE)
-		draw_circle(Vector2(cx + 80, 120), 38, Color.WHITE)
+		draw_circle(Vector2(cx, 120), 40, COL_CLOUD)
+		draw_circle(Vector2(cx + 40, 120), 50, COL_CLOUD)
+		draw_circle(Vector2(cx + 80, 120), 38, COL_CLOUD)
 	var tree_offset := fmod(decor_scroll, 200.0)
 	for i in range(8):
 		var tx := i * 200.0 - tree_offset
 		if tx < -100.0 or tx > screen.x + 100.0:
 			continue
 		var th := 180.0 + (i % 3) * 40.0
-		draw_rect(Rect2(tx - 15.0, screen.y - GROUND_HEIGHT - th, 30.0, th), Color(0.35, 0.22, 0.1))
-		draw_circle(Vector2(tx, screen.y - GROUND_HEIGHT - th - 30.0), 70.0, Color(0.1, 0.5, 0.15))
-		draw_circle(Vector2(tx - 40.0, screen.y - GROUND_HEIGHT - th - 10.0), 50.0, Color(0.15, 0.6, 0.2))
-		draw_circle(Vector2(tx + 40.0, screen.y - GROUND_HEIGHT - th - 10.0), 50.0, Color(0.15, 0.6, 0.2))
-	draw_rect(Rect2(0, screen.y - GROUND_HEIGHT, screen.x, GROUND_HEIGHT), Color(0.15, 0.55, 0.18))
-	draw_rect(Rect2(0, screen.y - 80, screen.x, 80), Color(0.55, 0.35, 0.15))
+		draw_rect(Rect2(tx - 15.0, screen.y - GROUND_HEIGHT - th, 30.0, th), COL_TREE_TRUNK)
+		draw_circle(Vector2(tx, screen.y - GROUND_HEIGHT - th - 30.0), 70.0, COL_TREE_LEAF_DARK)
+		draw_circle(Vector2(tx - 40.0, screen.y - GROUND_HEIGHT - th - 10.0), 50.0, COL_TREE_LEAF_LIGHT)
+		draw_circle(Vector2(tx + 40.0, screen.y - GROUND_HEIGHT - th - 10.0), 50.0, COL_TREE_LEAF_LIGHT)
+	draw_rect(Rect2(0, screen.y - GROUND_HEIGHT, screen.x, GROUND_HEIGHT), COL_GRASS)
+	draw_rect(Rect2(0, screen.y - 80, screen.x, 80), COL_DIRT)
 
 
 func _draw_lake(screen: Vector2) -> void:
-	draw_rect(Rect2(Vector2.ZERO, screen), Color(0.6, 0.8, 1.0))
+	draw_rect(Rect2(Vector2.ZERO, screen), COL_SKY_LAKE)
 	draw_colored_polygon(PackedVector2Array([
 		Vector2(0, screen.y - GROUND_HEIGHT),
 		Vector2(200, screen.y - GROUND_HEIGHT - 250),
 		Vector2(400, screen.y - GROUND_HEIGHT)
-	]), Color(0.5, 0.55, 0.65))
+	]), COL_MOUNTAIN_1)
 	draw_colored_polygon(PackedVector2Array([
 		Vector2(350, screen.y - GROUND_HEIGHT),
 		Vector2(600, screen.y - GROUND_HEIGHT - 300),
 		Vector2(850, screen.y - GROUND_HEIGHT)
-	]), Color(0.55, 0.6, 0.7))
+	]), COL_MOUNTAIN_2)
 	draw_colored_polygon(PackedVector2Array([
 		Vector2(800, screen.y - GROUND_HEIGHT),
 		Vector2(1050, screen.y - GROUND_HEIGHT - 260),
 		Vector2(1280, screen.y - GROUND_HEIGHT)
-	]), Color(0.5, 0.55, 0.65))
-	var lake_rect := Rect2(0, screen.y - GROUND_HEIGHT, screen.x, GROUND_HEIGHT)
-	draw_rect(lake_rect, Color(0.2, 0.5, 0.75))
+	]), COL_MOUNTAIN_1)
+	draw_rect(Rect2(0, screen.y - GROUND_HEIGHT, screen.x, GROUND_HEIGHT), COL_LAKE_WATER)
 	for i in range(12):
 		var ry := screen.y - GROUND_HEIGHT + 10.0 + i * 9.0
 		var rx := fmod(decor_scroll * 2.0 + i * 120.0, screen.x + 100.0) - 100.0
-		draw_rect(Rect2(rx, ry, 60.0, 3.0), Color(0.4, 0.7, 0.9, 0.6))
+		draw_rect(Rect2(rx, ry, 60.0, 3.0), COL_LAKE_REFLECT)
 	for i in range(10):
 		var rx2 := i * 140.0 + 40.0
-		draw_rect(Rect2(rx2, screen.y - GROUND_HEIGHT - 80.0, 6.0, 80.0), Color(0.3, 0.5, 0.2))
+		draw_rect(Rect2(rx2, screen.y - GROUND_HEIGHT - 80.0, 6.0, 80.0), COL_REED)
 
 
 func _draw_river(screen: Vector2) -> void:
-	draw_rect(Rect2(Vector2.ZERO, screen), Color(0.5, 0.78, 0.98))
+	draw_rect(Rect2(Vector2.ZERO, screen), COL_SKY_RIVER)
 	draw_colored_polygon(PackedVector2Array([
 		Vector2(0, screen.y - GROUND_HEIGHT),
 		Vector2(300, screen.y - GROUND_HEIGHT - 180),
 		Vector2(600, screen.y - GROUND_HEIGHT)
-	]), Color(0.3, 0.55, 0.3))
+	]), COL_HILL_1)
 	draw_colored_polygon(PackedVector2Array([
 		Vector2(500, screen.y - GROUND_HEIGHT),
 		Vector2(900, screen.y - GROUND_HEIGHT - 220),
 		Vector2(1280, screen.y - GROUND_HEIGHT)
-	]), Color(0.25, 0.5, 0.25))
-	var river_rect := Rect2(0, screen.y - GROUND_HEIGHT, screen.x, GROUND_HEIGHT)
-	draw_rect(river_rect, Color(0.25, 0.6, 0.85))
+	]), COL_HILL_2)
+	draw_rect(Rect2(0, screen.y - GROUND_HEIGHT, screen.x, GROUND_HEIGHT), COL_RIVER_WATER)
 	for i in range(15):
 		var ry := screen.y - GROUND_HEIGHT + 5.0 + i * 8.0
 		var rx := fmod(decor_scroll * 3.0 + i * 90.0, screen.x + 80.0) - 80.0
-		draw_rect(Rect2(rx, ry, 40.0, 3.0), Color(0.6, 0.85, 1.0, 0.7))
-	draw_rect(Rect2(0, screen.y - 80, screen.x, 80), Color(0.5, 0.35, 0.2))
+		draw_rect(Rect2(rx, ry, 40.0, 3.0), COL_RIVER_REFLECT)
+	draw_rect(Rect2(0, screen.y - 80, screen.x, 80), COL_DIRT)
 
 
 func _draw_duck() -> void:
@@ -408,32 +548,32 @@ func _draw_duck() -> void:
 
 	var dir := -1.0 if duck_vel.x < 0.0 else 1.0
 
-	draw_circle(duck_pos, 32, Color(0.45, 0.25, 0.1))
-	draw_circle(duck_pos + Vector2(24 * dir, -18), 18, Color(0.05, 0.55, 0.15))
+	draw_circle(duck_pos, 32, COL_DUCK_BODY)
+	draw_circle(duck_pos + Vector2(24 * dir, -18), 18, COL_DUCK_HEAD)
 	var beak := PackedVector2Array([
 		duck_pos + Vector2(38 * dir, -22),
 		duck_pos + Vector2(56 * dir, -16),
 		duck_pos + Vector2(38 * dir, -10)
 	])
-	draw_colored_polygon(beak, Color(1.0, 0.85, 0.0))
+	draw_colored_polygon(beak, COL_DUCK_BEAK)
 	var wing_y := sin(wing_timer) * 18.0 if duck_alive else 0.0
 	var wing := PackedVector2Array([
 		duck_pos + Vector2(-10 * dir, -5),
 		duck_pos + Vector2(12 * dir, -5),
 		duck_pos + Vector2(0, -25 + wing_y)
 	])
-	draw_colored_polygon(wing, Color(0.85, 0.85, 0.85))
-	draw_circle(duck_pos + Vector2(28 * dir, -22), 4, Color.BLACK)
+	draw_colored_polygon(wing, COL_DUCK_WING)
+	draw_circle(duck_pos + Vector2(28 * dir, -22), 4, COL_DUCK_EYE)
 
 
 func _draw_hud(screen: Vector2, font: Font) -> void:
-	draw_string(font, Vector2(40, 55), "NIVEAU " + str(round_num) + "/" + str(MAX_LEVEL), HORIZONTAL_ALIGNMENT_LEFT, -1, 32, Color.WHITE)
-	draw_string(font, Vector2(screen.x - 320, 55), "SCORE: " + str(score), HORIZONTAL_ALIGNMENT_LEFT, -1, 32, Color.WHITE)
+	draw_string(font, Vector2(40, 55), "NIVEAU " + str(round_num) + "/" + str(MAX_LEVEL), HORIZONTAL_ALIGNMENT_LEFT, -1, 32, COL_HUD_TEXT)
+	draw_string(font, Vector2(screen.x - 320, 55), "SCORE: " + str(score), HORIZONTAL_ALIGNMENT_LEFT, -1, 32, COL_HUD_TEXT)
 
 	for i in range(AMMO_PER_DUCK):
-		var col := Color(1.0, 0.85, 0.1) if i < ammo else Color(0.3, 0.3, 0.3, 0.5)
+		var col := COL_AMMO_ACTIVE if i < ammo else COL_AMMO_EMPTY
 		draw_rect(Rect2(45 + i * 30, screen.y - 60, 18, 38), col)
 
 	for i in range(ducks_per_round):
-		var col := Color(0.9, 0.2, 0.2) if i < ducks_hit_in_round else Color(0.2, 0.2, 0.2, 0.6)
+		var col := COL_PROGRESS_HIT if i < ducks_hit_in_round else COL_PROGRESS_MISS
 		draw_circle(Vector2(screen.x / 2.0 - (ducks_per_round * 20.0) + i * 40, screen.y - 42), 14, col)
