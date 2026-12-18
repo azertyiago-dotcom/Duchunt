@@ -4,6 +4,7 @@ extends Node2D
 # DuckHuntAndroid - Script principal
 # Godot 4.3 - 2D procédural, 100 niveaux
 # Chantiers A (sauvegarde/pause/cooldown) + B (sons/feedback)
+# Sons attendus à la racine : shoot.wav, hit.wav, round_ok.wav, round_fail.wav
 # ============================================================
 
 # --- Constantes de gameplay ---
@@ -145,11 +146,11 @@ func _ready() -> void:
 	get_viewport().size_changed.connect(_update_screen_size)
 	_screen_ready = true
 
-	# Audio (silencieux si les fichiers sont absents)
-	_audio_shoot = _make_audio("res://sounds/shoot.ogg")
-	_audio_hit = _make_audio("res://sounds/hit.ogg")
-	_audio_round_ok = _make_audio("res://sounds/round_ok.ogg")
-	_audio_round_fail = _make_audio("res://sounds/round_fail.ogg")
+	# Audio (à la racine du projet)
+	_audio_shoot = _make_audio("res://shoot.wav")
+	_audio_hit = _make_audio("res://hit.wav")
+	_audio_round_ok = _make_audio("res://round_ok.wav")
+	_audio_round_fail = _make_audio("res://round_fail.wav")
 
 	# Boutons
 	start_button.pressed.connect(_on_start_pressed)
