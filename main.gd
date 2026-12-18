@@ -1,27 +1,10 @@
 extends Node2D
 
-# ============================================================
-# DuckHuntAndroid - Version complète
-# Structure identique à la version qui fonctionne
-# Ajouts : 7 décors, 100 niveaux, sauvegarde, sons, boutons
-# ============================================================
-
 const DUCK_RADIUS: float = 48.0
 const HIT_FACTOR: float = 1.4
 const GROUND_H: float = 120.0
 const AMMO_MAX: int = 6
-const MAX_LEVEL: int = 100
-const DUCKS_PER_ROUND_BASE: int = 5
-const SPAWN_MARGIN_X: float = 150.0
-const SPAWN_MARGIN_TOP: float = 80.0
-const SPAWN_MARGIN_BOTTOM: float = 150.0
-const BASE_SPEED: float = 260.0
-const SPEED_PER_LEVEL: float = 4.0
-const FALL_SPEED: float = 550.0
-const ESCAPE_SPEED: float = 450.0
-const ROUND_BANNER_DURATION: float = 1.4
 
-# --- Décors ---
 const DECOR_FOREST: int = 0
 const DECOR_LAKE: int = 1
 const DECOR_RIVER: int = 2
@@ -31,65 +14,31 @@ const DECOR_BEACH: int = 5
 const DECOR_NIGHT: int = 6
 const DECOR_COUNT: int = 7
 
-# --- Sauvegarde ---
-const SAVE_PATH: String = "user://save.cfg"
-const SAVE_SECTION: String = "progress"
-
-# --- État ---
 var score: int = 0
-var round_num: int = 1
 var ammo: int = AMMO_MAX
-var ducks_hit_in_round: int = 0
-var ducks_spawned_in_round: int = 0
-var ducks_per_round: int = DUCKS_PER_ROUND_BASE
-var ducks_to_pass: int = 3
-
 var game_started: bool = false
 var game_over: bool = false
-var game_paused: bool = false
 
 var duck_pos: Vector2 = Vector2.ZERO
 var duck_vel: Vector2 = Vector2.ZERO
 var duck_alive: bool = false
 var duck_falling: bool = false
-var duck_escaped: bool = false
 var wing_timer: float = 0.0
 
 var flash_alpha: float = 0.0
 var tap_alpha: float = 0.0
 var tap_pos: Vector2 = Vector2.ZERO
 
-# --- Décor ---
 var current_decor: int = DECOR_FOREST
 var decor_scroll: float = 0.0
 var decor_scroll_speed: float = 40.0
 
-# --- Bannière ---
-var banner_text: String = ""
-var banner_alpha: float = 0.0
-var banner_color: Color = Color(0.2, 0.9, 0.3)
-
-# --- Sauvegarde ---
-var _best_score: int = 0
-var _has_save: bool = false
-
-# --- Anti double-tap ---
 var _last_tap_time: float = -100.0
 var _last_frame: int = -1
 var _screen: Vector2 = Vector2(1280.0, 720.0)
 var _ready_done: bool = false
 
-# --- Audio ---
-var _audio_shoot: AudioStreamPlayer
-var _audio_hit: AudioStreamPlayer
-var _audio_round_ok: AudioStreamPlayer
-var _audio_round_fail: AudioStreamPlayer
-
-# --- Boutons ---
 @onready var start_button: Button = $UILayer/StartButton
-@onready var pause_button: Button = $UILayer/PauseButton
-@onready var restart_button: Button = $UILayer/RestartButton
-@onready var save_quit_button: Button = $UILayer/SaveQuitButton
 
 
 func _ready() -> void:
@@ -99,241 +48,47 @@ func _ready() -> void:
 	if s.x > 0.0 and s.y > 0.0:
 		_screen = s
 	_ready_done = true
-
-	# Audio (silencieux si fichiers absents)
-	_audio_shoot = _make_audio("res://shoot.wav")
-	_audio_hit = _make_audio("res://hit.wav")
-	_audio_round_ok = _make_audio("res://round_ok.wav")
-	_audio_round_fail = _make_audio("res://round_fail.wav")
-
-	# Boutons
 	if start_button:
 		start_button.pressed.connect(_on_start)
-	if pause_button:
-		pause_button.pressed.connect(_on_pause)
-	if restart_button:
-		restart_button.pressed.connect(_on_restart)
-	if save_quit_button:
-		save_quit_button.pressed.connect(_on_save_quit)
-
-	_load_save()
-
-	if start_button:
 		start_button.visible = true
-	if pause_button:
-		pause_button.visible = false
-	if restart_button:
-		restart_button.visible = true
-	if save_quit_button:
-		save_quit_button.visible = true
 	queue_redraw()
 
-
-func _make_audio(path: String) -> AudioStreamPlayer:
-	var p := AudioStreamPlayer.new()
-	add_child(p)
-	if ResourceLoader.exists(path):
-		p.stream = load(path)
-	return p
-
-
-func _play(sfx: AudioStreamPlayer) -> void:
-	if sfx and sfx.stream:
-		sfx.play()
-
-
-func _notification(what: int) -> void:
-	if what == NOTIFICATION_APPLICATION_PAUSED or what == NOTIFICATION_APPLICATION_FOCUS_OUT:
-		if game_started and not game_over and not game_paused:
-			game_paused = true
-			if pause_button:
-				pause_button.text = "Reprendre"
-
-
-# ============================================================
-# Sauvegarde
-# ============================================================
-
-func _load_save() -> void:
-	var cfg := ConfigFile.new()
-	var err := cfg.load(SAVE_PATH)
-	if err == OK:
-		_has_save = true
-		_best_score = cfg.get_value(SAVE_SECTION, "best_score", 0)
-		round_num = cfg.get_value(SAVE_SECTION, "round_num", 1)
-		score = cfg.get_value(SAVE_SECTION, "score", 0)
-		round_num = clampi(round_num, 1, MAX_LEVEL)
-		score = maxi(score, 0)
-	else:
-		_has_save = false
-		_best_score = 0
-		round_num = 1
-		score = 0
-
-
-func _save_progress() -> void:
-	var cfg := ConfigFile.new()
-	cfg.load(SAVE_PATH)
-	_best_score = maxi(_best_score, score)
-	cfg.set_value(SAVE_SECTION, "best_score", _best_score)
-	cfg.set_value(SAVE_SECTION, "round_num", round_num)
-	cfg.set_value(SAVE_SECTION, "score", score)
-	cfg.save(SAVE_PATH)
-	_has_save = true
-
-
-func _delete_save() -> void:
-	var dir := DirAccess.open("user://")
-	if dir and dir.file_exists("save.cfg"):
-		dir.remove("save.cfg")
-	_has_save = false
-
-
-# ============================================================
-# Boutons
-# ============================================================
 
 func _on_start() -> void:
 	if game_started:
-		game_paused = false
-		if pause_button:
-			pause_button.text = "Pause"
 		return
-	_load_save()
 	game_started = true
 	game_over = false
-	game_paused = false
-	if start_button:
-		start_button.visible = false
-	if pause_button:
-		pause_button.visible = true
-		pause_button.text = "Pause"
-	if save_quit_button:
-		save_quit_button.visible = true
-	start_round()
-
-
-func _on_pause() -> void:
-	if not game_started or game_over:
-		return
-	game_paused = not game_paused
-	if pause_button:
-		pause_button.text = "Reprendre" if game_paused else "Pause"
-
-
-func _on_restart() -> void:
-	_delete_save()
 	score = 0
-	round_num = 1
-	game_started = true
-	game_over = false
-	game_paused = false
+	ammo = AMMO_MAX
 	if start_button:
 		start_button.visible = false
-	if pause_button:
-		pause_button.visible = true
-		pause_button.text = "Pause"
-	if save_quit_button:
-		save_quit_button.visible = true
-	start_round()
-
-
-func _on_save_quit() -> void:
-	_save_progress()
-	game_started = false
-	game_paused = false
-	game_over = false
-	duck_alive = false
-	duck_falling = false
-	duck_escaped = false
-	if start_button:
-		start_button.visible = true
-	if pause_button:
-		pause_button.visible = false
-		pause_button.text = "Pause"
-	if save_quit_button:
-		save_quit_button.visible = true
-	queue_redraw()
-
-
-# ============================================================
-# Manches
-# ============================================================
-
-func start_round() -> void:
-	ducks_per_round = DUCKS_PER_ROUND_BASE + (round_num - 1) / 10
-	ducks_to_pass = maxi(3, ducks_per_round - 2)
-	ducks_hit_in_round = 0
-	ducks_spawned_in_round = 0
-	current_decor = (round_num - 1) % DECOR_COUNT
+	current_decor = DECOR_FOREST
 	_spawn_duck()
 
 
 func _spawn_duck() -> void:
-	if ducks_spawned_in_round >= ducks_per_round:
-		_end_round()
-		return
-	ducks_spawned_in_round += 1
 	duck_alive = true
 	duck_falling = false
-	duck_escaped = false
 	ammo = AMMO_MAX
-	var min_x := SPAWN_MARGIN_X
-	var max_x := maxf(min_x + 1.0, _screen.x - SPAWN_MARGIN_X)
+	var min_x := 150.0
+	var max_x := maxf(min_x + 1.0, _screen.x - 150.0)
 	duck_pos = Vector2(randf_range(min_x, max_x), _screen.y - 140.0)
-	var base_speed := BASE_SPEED + (round_num - 1) * SPEED_PER_LEVEL
+	var speed := 260.0
 	var dir_x := -1.0 if randf() < 0.5 else 1.0
-	duck_vel = Vector2(dir_x * base_speed, -base_speed * 0.75)
+	duck_vel = Vector2(dir_x * speed, -speed * 0.75)
 
-
-func _end_round() -> void:
-	if ducks_hit_in_round >= ducks_to_pass:
-		if round_num >= MAX_LEVEL:
-			game_over = true
-			duck_alive = false
-			duck_falling = false
-			duck_escaped = false
-			_save_progress()
-		else:
-			banner_text = "MANCHE RÉUSSIE !"
-			banner_color = Color(0.2, 0.9, 0.3)
-			banner_alpha = 1.0
-			_play(_audio_round_ok)
-			round_num += 1
-			_save_progress()
-			start_round()
-	else:
-		game_over = true
-		duck_alive = false
-		duck_falling = false
-		duck_escaped = false
-		banner_text = "MANCHE RATÉE"
-		banner_color = Color(1.0, 0.3, 0.3)
-		banner_alpha = 1.0
-		_play(_audio_round_fail)
-		_save_progress()
-
-
-# ============================================================
-# Boucle de jeu
-# ============================================================
 
 func _process(delta: float) -> void:
 	if not _ready_done:
 		return
 	wing_timer += delta * 12.0
+	decor_scroll += delta * decor_scroll_speed
 	if flash_alpha > 0.0:
 		flash_alpha = maxf(0.0, flash_alpha - delta * 4.0)
 	if tap_alpha > 0.0:
 		tap_alpha = maxf(0.0, tap_alpha - delta * 3.0)
-	if banner_alpha > 0.0:
-		banner_alpha = maxf(0.0, banner_alpha - delta / ROUND_BANNER_DURATION)
-	if game_started and not game_over:
-		decor_scroll += delta * decor_scroll_speed * (0.3 if game_paused else 1.0)
 
-	if game_paused:
-		queue_redraw()
-		return
 	if not game_started or game_over:
 		queue_redraw()
 		return
@@ -346,20 +101,14 @@ func _process(delta: float) -> void:
 		elif duck_pos.x > _screen.x - 60.0:
 			duck_pos.x = _screen.x - 60.0
 			duck_vel.x = -absf(duck_vel.x)
-		if not duck_escaped:
-			if duck_pos.y < SPAWN_MARGIN_TOP:
-				duck_pos.y = SPAWN_MARGIN_TOP
-				duck_vel.y = absf(duck_vel.y)
-			elif duck_pos.y > _screen.y - SPAWN_MARGIN_BOTTOM:
-				duck_pos.y = _screen.y - SPAWN_MARGIN_BOTTOM
-				duck_vel.y = -absf(duck_vel.y)
-		else:
-			duck_vel = Vector2(0.0, -ESCAPE_SPEED)
-			if duck_pos.y < -80.0:
-				duck_alive = false
-				_spawn_duck()
+		if duck_pos.y < 80.0:
+			duck_pos.y = 80.0
+			duck_vel.y = absf(duck_vel.y)
+		elif duck_pos.y > _screen.y - 150.0:
+			duck_pos.y = _screen.y - 150.0
+			duck_vel.y = -absf(duck_vel.y)
 	elif duck_falling:
-		duck_pos.y += FALL_SPEED * delta
+		duck_pos.y += 550.0 * delta
 		if duck_pos.y > _screen.y - GROUND_H + 10.0:
 			duck_falling = false
 			_spawn_duck()
@@ -367,12 +116,8 @@ func _process(delta: float) -> void:
 	queue_redraw()
 
 
-# ============================================================
-# Entrées
-# ============================================================
-
 func _input(event: InputEvent) -> void:
-	if not _ready_done or not game_started or game_paused or game_over:
+	if not _ready_done or not game_started or game_over:
 		return
 	var frame := Engine.get_process_frames()
 	if frame == _last_frame:
@@ -394,24 +139,15 @@ func _input(event: InputEvent) -> void:
 	_last_frame = frame
 	_last_tap_time = now
 
-	if duck_alive and not duck_escaped and ammo > 0:
+	if duck_alive and ammo > 0:
 		ammo -= 1
 		flash_alpha = 0.65
 		tap_alpha = 1.0
-		_play(_audio_shoot)
 		if tap_pos.distance_to(duck_pos) <= DUCK_RADIUS * HIT_FACTOR:
 			duck_alive = false
 			duck_falling = true
-			ducks_hit_in_round += 1
-			score += 100 * round_num
-			_play(_audio_hit)
-		elif ammo == 0:
-			duck_escaped = true
+			score += 100
 
-
-# ============================================================
-# Dessin
-# ============================================================
 
 func _draw() -> void:
 	if not _ready_done:
@@ -422,39 +158,21 @@ func _draw() -> void:
 	_draw_decor(screen)
 	_draw_duck()
 
-	# HUD
-	draw_string(font, Vector2(40, 55), "NIVEAU " + str(round_num) + "/" + str(MAX_LEVEL), HORIZONTAL_ALIGNMENT_LEFT, -1, 32, Color.WHITE)
-	draw_string(font, Vector2(screen.x - 320, 55), "SCORE: " + str(score), HORIZONTAL_ALIGNMENT_LEFT, -1, 32, Color.WHITE)
+	draw_string(font, Vector2(40, 55), "SCORE: " + str(score), HORIZONTAL_ALIGNMENT_LEFT, -1, 32, Color.WHITE)
 	for i in range(AMMO_MAX):
 		var col := Color(1.0, 0.85, 0.1) if i < ammo else Color(0.3, 0.3, 0.3, 0.5)
 		draw_rect(Rect2(45 + i * 30, screen.y - 60, 18, 38), col)
-	for i in range(ducks_per_round):
-		var col := Color(0.9, 0.2, 0.2) if i < ducks_hit_in_round else Color(0.2, 0.2, 0.2, 0.6)
-		draw_circle(Vector2(screen.x / 2.0 - (ducks_per_round * 20.0) + i * 40, screen.y - 42), 14, col)
 
 	if flash_alpha > 0.0:
 		draw_rect(Rect2(Vector2.ZERO, screen), Color(1, 1, 1, flash_alpha))
+
 	if tap_alpha > 0.0:
 		var c := Color(1, 0.2, 0.2, tap_alpha)
 		draw_arc(tap_pos, 26.0, 0.0, TAU, 24, c, 3.0)
-	if banner_alpha > 0.0:
-		var bc := Color(banner_color.r, banner_color.g, banner_color.b, banner_alpha)
-		draw_string(font, Vector2(screen.x / 2.0 - 220, 140), banner_text, HORIZONTAL_ALIGNMENT_CENTER, 440, 44, bc)
-
-	if game_over:
-		draw_rect(Rect2(Vector2.ZERO, screen), Color(0, 0, 0, 0.7))
-		var title := "VICTOIRE !" if round_num >= MAX_LEVEL else "GAME OVER"
-		draw_string(font, Vector2(screen.x / 2.0 - 180, screen.y / 2.0 - 60), title, HORIZONTAL_ALIGNMENT_CENTER, 360, 54, Color(1, 0.3, 0.3))
-		draw_string(font, Vector2(screen.x / 2.0 - 260, screen.y / 2.0 - 10), "Score : " + str(score), HORIZONTAL_ALIGNMENT_CENTER, 520, 30, Color.WHITE)
-		draw_string(font, Vector2(screen.x / 2.0 - 260, screen.y / 2.0 + 30), "Meilleur score : " + str(_best_score), HORIZONTAL_ALIGNMENT_CENTER, 520, 26, Color(0.9, 0.9, 0.9))
 
 	if not game_started:
 		draw_rect(Rect2(Vector2.ZERO, screen), Color(0, 0, 0, 0.5))
-		draw_string(font, Vector2(screen.x / 2.0 - 260, screen.y / 2.0 - 120), "DUCK HUNT ANDROID", HORIZONTAL_ALIGNMENT_CENTER, 520, 48, Color.WHITE)
-		draw_string(font, Vector2(screen.x / 2.0 - 260, screen.y / 2.0 - 60), "100 niveaux - 7 décors", HORIZONTAL_ALIGNMENT_CENTER, 520, 26, Color(0.9, 0.9, 0.9))
-		if _has_save:
-			draw_string(font, Vector2(screen.x / 2.0 - 260, screen.y / 2.0 - 20), "Sauvegarde : niveau " + str(round_num) + " - score " + str(score), HORIZONTAL_ALIGNMENT_CENTER, 520, 24, Color(1.0, 0.9, 0.4))
-			draw_string(font, Vector2(screen.x / 2.0 - 260, screen.y / 2.0 + 20), "Meilleur score : " + str(_best_score), HORIZONTAL_ALIGNMENT_CENTER, 520, 24, Color(0.9, 0.9, 0.9))
+		draw_string(font, Vector2(screen.x / 2.0 - 260, screen.y / 2.0 - 80), "DUCK HUNT ANDROID", HORIZONTAL_ALIGNMENT_CENTER, 520, 48, Color.WHITE)
 
 
 func _draw_duck() -> void:
@@ -476,22 +194,24 @@ func _draw_duck() -> void:
 		duck_pos + Vector2(0, -25 + wing_y)
 	])
 	draw_colored_polygon(wing, Color(0.85, 0.85, 0.85))
-	draw_circle(duck_pos + Vector2(28 * dir, -22), 4, Color.BLACK)
 
-
-# ============================================================
-# Décors
-# ============================================================
 
 func _draw_decor(screen: Vector2) -> void:
 	match current_decor:
-		DECOR_FOREST: _draw_forest(screen)
-		DECOR_LAKE: _draw_lake(screen)
-		DECOR_RIVER: _draw_river(screen)
-		DECOR_DESERT: _draw_desert(screen)
-		DECOR_SNOW: _draw_snow(screen)
-		DECOR_BEACH: _draw_beach(screen)
-		DECOR_NIGHT: _draw_night(screen)
+		DECOR_FOREST:
+			_draw_forest(screen)
+		DECOR_LAKE:
+			_draw_lake(screen)
+		DECOR_RIVER:
+			_draw_river(screen)
+		DECOR_DESERT:
+			_draw_desert(screen)
+		DECOR_SNOW:
+			_draw_snow(screen)
+		DECOR_BEACH:
+			_draw_beach(screen)
+		DECOR_NIGHT:
+			_draw_night(screen)
 
 
 func _draw_forest(screen: Vector2) -> void:
