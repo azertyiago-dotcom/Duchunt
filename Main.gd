@@ -1,7 +1,9 @@
 extends Node2D
 
 # ============================================================
-# DuckHuntAndroid - Chef d'orchestre (avec overlay de debug)
+# DuckHuntAndroid - Chef d'orchestre
+# Godot 4.3 - 2D procédural, 100 niveaux
+# Version sans class_name (compatible tous projets)
 # ============================================================
 
 const MAX_LEVEL: int = 100
@@ -48,9 +50,9 @@ var _debug_lines: Array = []
 const DEBUG_MAX_LINES: int = 8
 const DEBUG_DURATION: float = 4.0
 
-@onready var decor: Decor = $Decor
-@onready var duck: Duck = $Duck
-@onready var hud: HUD = $HUD
+@onready var decor: Node2D = $Decor
+@onready var duck: Node2D = $Duck
+@onready var hud: Node2D = $HUD
 @onready var start_button: Button = $UILayer/StartButton
 @onready var pause_button: Button = $UILayer/PauseButton
 @onready var restart_button: Button = $UILayer/RestartButton
@@ -70,10 +72,14 @@ func _ready() -> void:
 	_audio_round_ok = _make_audio("res://round_ok.wav")
 	_audio_round_fail = _make_audio("res://round_fail.wav")
 
-	duck.duck_escaped.connect(_on_duck_escaped)
-	duck.duck_fell.connect(_on_duck_fell)
-	duck.duck_hit.connect(_on_duck_hit)
+	if duck:
+		duck.duck_escaped.connect(_on_duck_escaped)
+		duck.duck_fell.connect(_on_duck_fell)
+		duck.duck_hit.connect(_on_duck_hit)
 
+	_log("decor=" + str(decor != null))
+	_log("duck=" + str(duck != null))
+	_log("hud=" + str(hud != null))
 	_log("start_button=" + str(start_button != null))
 	_log("pause_button=" + str(pause_button != null))
 	_log("restart_button=" + str(restart_button != null))
@@ -100,7 +106,8 @@ func _ready() -> void:
 		restart_button.visible = true
 	if save_quit_button:
 		save_quit_button.visible = true
-	decor.paused = true
+	if decor:
+		decor.paused = true
 	queue_redraw()
 
 
@@ -129,7 +136,8 @@ func _notification(what: int) -> void:
 		or what == NOTIFICATION_APPLICATION_FOCUS_OUT:
 		if game_started and not game_over and not game_paused:
 			game_paused = true
-			decor.paused = true
+			if decor:
+				decor.paused = true
 			if pause_button:
 				pause_button.text = "Reprendre"
 
@@ -185,7 +193,8 @@ func _on_save_quit_pressed() -> void:
 	game_started = false
 	game_paused = false
 	game_over = false
-	decor.paused = true
+	if decor:
+		decor.paused = true
 	if start_button:
 		start_button.visible = true
 	if pause_button:
@@ -207,7 +216,8 @@ func _on_start_pressed() -> void:
 		game_started = true
 		game_paused = false
 		game_over = false
-		decor.paused = false
+		if decor:
+			decor.paused = false
 		if start_button:
 			start_button.visible = false
 		if pause_button:
@@ -218,7 +228,8 @@ func _on_start_pressed() -> void:
 		start_round()
 	else:
 		game_paused = false
-		decor.paused = false
+		if decor:
+			decor.paused = false
 		if pause_button:
 			pause_button.text = "Pause"
 
@@ -228,7 +239,8 @@ func _on_pause_pressed() -> void:
 	if not game_started:
 		return
 	game_paused = not game_paused
-	decor.paused = game_paused
+	if decor:
+		decor.paused = game_paused
 	if pause_button:
 		pause_button.text = "Reprendre" if game_paused else "Pause"
 
@@ -241,7 +253,8 @@ func _on_restart_pressed() -> void:
 	game_started = true
 	game_paused = false
 	game_over = false
-	decor.paused = false
+	if decor:
+		decor.paused = false
 	if start_button:
 		start_button.visible = false
 	if pause_button:
@@ -261,7 +274,9 @@ func start_round() -> void:
 	ducks_to_pass = maxi(3, ducks_per_round - 2)
 	ducks_hit_in_round = 0
 	ducks_spawned_in_round = 0
-	decor.set_decor((round_num - 1) % Decor.DECOR_COUNT)
+	if decor:
+		# 7 décors : on utilise le modulo 7 en dur pour éviter la dépendance à Decor.DECOR_COUNT
+		decor.set_decor((round_num - 1) % 7)
 	spawn_duck()
 
 
@@ -272,8 +287,10 @@ func spawn_duck() -> void:
 
 	ducks_spawned_in_round += 1
 	ammo = AMMO_PER_DUCK
-	duck.spawn(round_num)
-	hud.update(score, round_num, ammo, ducks_hit_in_round, ducks_per_round)
+	if duck:
+		duck.spawn(round_num)
+	if hud:
+		hud.update(score, round_num, ammo, ducks_hit_in_round, ducks_per_round)
 
 
 func _end_round() -> void:
@@ -282,14 +299,16 @@ func _end_round() -> void:
 			game_over = true
 			_save_progress()
 		else:
-			hud.show_banner("MANCHE RÉUSSIE !", HUD.COL_BANNER_OK)
+			if hud:
+				hud.show_banner("MANCHE RÉUSSIE !", Color(0.2, 0.9, 0.3))
 			_play(_audio_round_ok)
 			round_num += 1
 			_save_progress()
 			start_round()
 	else:
 		game_over = true
-		hud.show_banner("MANCHE RATÉE", HUD.COL_BANNER_FAIL)
+		if hud:
+			hud.show_banner("MANCHE RATÉE", Color(1.0, 0.3, 0.3))
 		_play(_audio_round_fail)
 		_save_progress()
 
@@ -305,7 +324,8 @@ func _on_duck_fell() -> void:
 func _on_duck_hit() -> void:
 	ducks_hit_in_round += 1
 	score += 100 * round_num
-	hud.update(score, round_num, ammo, ducks_hit_in_round, ducks_per_round)
+	if hud:
+		hud.update(score, round_num, ammo, ducks_hit_in_round, ducks_per_round)
 	_play(_audio_hit)
 
 
@@ -317,13 +337,12 @@ func _process(delta: float) -> void:
 	if not _screen_ready:
 		return
 
-	# Décompte des lignes de debug
 	for line in _debug_lines:
 		line["time"] -= delta
 	while _debug_lines.size() > 0 and _debug_lines[0]["time"] <= 0.0:
 		_debug_lines.pop_front()
 
-	if hud.banner_alpha > 0.0:
+	if hud and hud.banner_alpha > 0.0:
 		hud.set_banner_alpha(hud.banner_alpha - delta / ROUND_BANNER_DURATION)
 		hud.queue_redraw()
 
@@ -350,6 +369,8 @@ func _process(delta: float) -> void:
 func _input(event: InputEvent) -> void:
 	if not _screen_ready or not game_started or game_paused or game_over:
 		return
+	if duck == null:
+		return
 
 	var frame := Engine.get_process_frames()
 	if frame == _last_input_frame:
@@ -375,7 +396,8 @@ func _input(event: InputEvent) -> void:
 
 	if duck.alive and not duck.escaped and ammo > 0:
 		ammo -= 1
-		hud.update(score, round_num, ammo, ducks_hit_in_round, ducks_per_round)
+		if hud:
+			hud.update(score, round_num, ammo, ducks_hit_in_round, ducks_per_round)
 		flash_alpha = 0.65
 		tap_mark_alpha = 1.0
 		_play(_audio_shoot)
